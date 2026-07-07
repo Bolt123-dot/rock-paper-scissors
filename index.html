@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Vision RPS — Gesture Arena</title>
+
+<!-- TensorFlow.js and Teachable Machine Image library (required for model inference) -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  /* ============================= DESIGN TOKENS ============================= */
+  :root{
+    --bg-void:#0a0d13;
+    --bg-panel:#12161f;
+    --bg-panel-raised:#171c27;
+    --line:#262d3a;
+    --line-bright:#3a4356;
+    --text-primary:#e8ecf1;
+    --text-dim:#7c8798;
+    --text-faint:#4c5568;
+    --accent-cyan:#4fd8c4;
+    --accent-cyan-dim:rgba(79,216,196,0.14);
+    --accent-amber:#ffb454;
+    --accent-amber-dim:rgba(255,180,84,0.14);
+    --danger:#ff5c5c;
+    --danger-dim:rgba(255,92,92,0.14);
+    --win:#6ee7a0;
+    --win-dim:rgba(110,231,160,0.14);
+    --radius-lg:20px;
+    --radius-md:14px;
+    --radius-sm:8px;
+    --font-display:'Rajdhani', sans-serif;
+    --font-body:'Inter', sans-serif;
+    --font-mono:'JetBrains Mono', monospace;
+  }
+
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; }
+
+  body{
+    min-height:100vh;
+    background:
+      radial-gradient(circle at 20% 0%, rgba(79,216,196,0.07), transparent 55%),
+      radial-gradient(circle at 85% 100%, rgba(255,180,84,0.06), transparent 55%),
+      linear-gradient(180deg, #0a0d13 0%, #0d1119 100%);
+    color:var(--text-primary);
+    font-family:var(--font-body);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:28px 16px;
+  }
+
+  /* subtle fixed scanline texture across the whole page — sets the "vision lab" tone */
+  body::before{
+    content:"";
+    position:fixed; inset:0;
+    background:repeating-linear-gradient(0deg, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px);
+    pointer-events:none;
+    z-index:0;
+  }
+
+  .app{
+    position:relative;
+    z-index:1;
+    width:100%;
+    max-width:920px;
+    display:flex;
+    flex-direction:column;
+    gap:18px;
+  }
+
+  /* ============================= HEADER / MASTHEAD ============================= */
+  .masthead{
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    gap:12px;
+    flex-wrap:wrap;
+  }
+  .masthead .eyebrow{
+    font-family:var(--font-mono);
+    font-size:11px;
+    letter-spacing:0.18em;
+    text-transform:uppercase;
+    color:var(--accent-cyan);
+  }
+  .masthead h1{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:clamp(28px, 5vw, 40px);
+    letter-spacing:0.01em;
+    margin:2px 0 0 0;
+  }
+  .masthead h1 span{ color:var(--text-dim); font-weight:600; }
+
+  .system-status{
+    font-family:var(--font-mono);
+    font-size:11.5px;
+    color:var(--text-dim);
+    display:flex;
+    align-items:center;
+    gap:8px;
+  }
+  .dot{
+    width:7px; height:7px; border-radius:50%;
+    background:var(--text-faint);
+    box-shadow:0 0 0 0 rgba(0,0,0,0);
+    transition:background .3s, box-shadow .3s;
+  }
+  .dot.live{ background:var(--accent-cyan); box-shadow:0 0 10px 1px var(--accent-cyan); animation:pulse-dot 1.6s ease-in-out infinite; }
+  .dot.error{ background:var(--danger); box-shadow:0 0 10px 1px var(--danger); }
+  @keyframes pulse-dot{ 0%,100%{opacity:1;} 50%{opacity:0.45;} }
+
+  /* ============================= LIFE / SCOREBOARD ============================= */
+  .scoreboard{
+    display:grid;
+    grid-template-columns:1fr auto 1fr;
+    align-items:center;
+    gap:16px;
+    background:var(--bg-panel);
+    border:1px solid var(--line);
+    border-radius:var(--radius-lg);
+    padding:18px 22px;
+  }
+  .side{ display:flex; flex-direction:column; gap:6px; }
+  .side.bot{ align-items:flex-end; text-align:right; }
+  .side .label{
+    font-family:var(--font-mono);
+    font-size:11px;
+    letter-spacing:0.14em;
+    text-transform:uppercase;
+    color:var(--text-dim);
+  }
+  .hearts{ font-size:22px; letter-spacing:3px; }
+  .hearts .dead{ opacity:0.18; filter:grayscale(1); }
+  .vs-mark{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:15px;
+    color:var(--text-faint);
+    letter-spacing:0.1em;
+  }
+
+  /* ============================= MAIN CONSOLE ============================= */
+  .console{
+    background:var(--bg-panel);
+    border:1px solid var(--line);
+    border-radius:var(--radius-lg);
+    padding:22px;
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:20px;
+  }
+  @media (max-width:720px){
+    .console{ grid-template-columns:1fr; }
+  }
+
+  /* ---- viewfinder (signature element): webcam framed as a targeting scanner ---- */
+  .viewfinder{
+    position:relative;
+    border-radius:var(--radius-md);
+    overflow:hidden;
+    background:#050708;
+    aspect-ratio:4/3;
+    border:1px solid var(--line);
+  }
+  .viewfinder video, .viewfinder canvas{
+    width:100%; height:100%;
+    object-fit:cover;
+    display:block;
+    transform:scaleX(-1); /* mirror, feels natural to the player */
+  }
+  .viewfinder-overlay{
+    position:absolute; inset:0;
+    pointer-events:none;
+  }
+  .bracket{
+    position:absolute;
+    width:34px; height:34px;
+    border-color:var(--accent-cyan);
+    opacity:0.55;
+    transition:border-color .25s, opacity .25s;
+  }
+  .bracket.locked{ border-color:var(--accent-amber); opacity:0.95; }
+  .bracket.tl{ top:10px; left:10px; border-top:3px solid; border-left:3px solid; border-top-left-radius:6px; }
+  .bracket.tr{ top:10px; right:10px; border-top:3px solid; border-right:3px solid; border-top-right-radius:6px; }
+  .bracket.bl{ bottom:10px; left:10px; border-bottom:3px solid; border-left:3px solid; border-bottom-left-radius:6px; }
+  .bracket.br{ bottom:10px; right:10px; border-bottom:3px solid; border-right:3px solid; border-bottom-right-radius:6px; }
+
+  .scan-sweep{
+    position:absolute; left:0; right:0; height:2px;
+    background:linear-gradient(90deg, transparent, var(--accent-cyan), transparent);
+    opacity:0.7;
+    animation:sweep 2.4s linear infinite;
+  }
+  @keyframes sweep{ 0%{ top:6%; } 100%{ top:94%; } }
+  .scan-sweep.hidden{ display:none; }
+
+  .viewfinder-placeholder{
+    position:absolute; inset:0;
+    display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:10px;
+    color:var(--text-dim);
+    font-family:var(--font-mono);
+    font-size:12.5px;
+    text-align:center;
+    padding:20px;
+  }
+
+  /* countdown / reveal layer, sits on top of the viewfinder */
+  .stage-overlay{
+    position:absolute; inset:0;
+    display:flex; align-items:center; justify-content:center;
+    background:rgba(6,8,12,0.72);
+    backdrop-filter:blur(2px);
+    opacity:0; visibility:hidden;
+    transition:opacity .2s ease;
+  }
+  .stage-overlay.show{ opacity:1; visibility:visible; }
+  .countdown-number{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:96px;
+    color:var(--accent-cyan);
+    text-shadow:0 0 30px rgba(79,216,196,0.5);
+  }
+  .countdown-number.go{ color:var(--accent-amber); text-shadow:0 0 30px rgba(255,180,84,0.55); }
+  .countdown-number.pop{ animation:pop .32s ease; }
+  @keyframes pop{ 0%{ transform:scale(0.5); opacity:0; } 60%{ transform:scale(1.12); opacity:1; } 100%{ transform:scale(1); } }
+
+  /* ---- readout panel: right column ---- */
+  .readout{
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+  }
+  .panel-block{
+    background:var(--bg-panel-raised);
+    border:1px solid var(--line);
+    border-radius:var(--radius-md);
+    padding:16px 18px;
+  }
+  .panel-block .title{
+    font-family:var(--font-mono);
+    font-size:10.5px;
+    letter-spacing:0.16em;
+    text-transform:uppercase;
+    color:var(--text-dim);
+    margin-bottom:10px;
+  }
+
+  .gesture-readout{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .gesture-name{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:26px;
+    color:var(--text-primary);
+    text-transform:uppercase;
+  }
+  .gesture-name.idle{ color:var(--text-faint); font-size:18px; }
+  .confidence-value{
+    font-family:var(--font-mono);
+    font-size:14px;
+    color:var(--accent-cyan);
+  }
+  .confidence-bar-track{
+    margin-top:12px;
+    height:6px;
+    border-radius:4px;
+    background:#0c0f16;
+    border:1px solid var(--line);
+    overflow:hidden;
+  }
+  .confidence-bar-fill{
+    height:100%;
+    width:0%;
+    background:linear-gradient(90deg, var(--accent-cyan), var(--accent-amber));
+    transition:width .12s linear;
+  }
+  .threshold-note{
+    margin-top:10px;
+    font-family:var(--font-mono);
+    font-size:10.5px;
+    color:var(--text-faint);
+  }
+
+  .round-state{
+    font-family:var(--font-mono);
+    font-size:12.5px;
+    color:var(--text-dim);
+    line-height:1.6;
+  }
+  .round-state b{ color:var(--text-primary); font-weight:600; }
+
+  .result-block{
+    display:flex;
+    align-items:center;
+    justify-content:space-around;
+    gap:10px;
+    text-align:center;
+  }
+  .result-side{ display:flex; flex-direction:column; align-items:center; gap:6px; }
+  .result-side .who{ font-family:var(--font-mono); font-size:10px; letter-spacing:0.14em; color:var(--text-faint); text-transform:uppercase; }
+  .result-emoji{ font-size:40px; line-height:1; }
+  .result-vs{ font-family:var(--font-display); font-weight:700; color:var(--text-faint); font-size:14px; }
+  .result-verdict{
+    text-align:center;
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:18px;
+    margin-top:4px;
+  }
+  .result-verdict.win{ color:var(--win); }
+  .result-verdict.lose{ color:var(--danger); }
+  .result-verdict.tie{ color:var(--text-dim); }
+
+  /* ============================= GAME OVER ============================= */
+  .game-over-panel{
+    display:none;
+    text-align:center;
+    background:var(--bg-panel);
+    border:1px solid var(--line);
+    border-radius:var(--radius-lg);
+    padding:36px 24px;
+    flex-direction:column;
+    align-items:center;
+    gap:14px;
+  }
+  .game-over-panel.show{ display:flex; }
+  .game-over-panel .headline{
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:34px;
+  }
+  .game-over-panel .headline.win{ color:var(--win); }
+  .game-over-panel .headline.lose{ color:var(--danger); }
+  .game-over-panel .subline{
+    font-family:var(--font-mono);
+    font-size:13px;
+    color:var(--text-dim);
+  }
+  .play-again-btn{
+    margin-top:8px;
+    font-family:var(--font-display);
+    font-weight:700;
+    font-size:15px;
+    letter-spacing:0.03em;
+    color:#0a0d13;
+    background:var(--accent-cyan);
+    border:none;
+    border-radius:999px;
+    padding:12px 30px;
+    cursor:pointer;
+    transition:transform .15s ease, box-shadow .15s ease;
+  }
+  .play-again-btn:hover{ transform:translateY(-1px); box-shadow:0 8px 24px rgba(79,216,196,0.25); }
+  .play-again-btn:focus-visible{ outline:2px solid var(--accent-amber); outline-offset:3px; }
+
+  /* ============================= ERROR BANNER ============================= */
+  .error-banner{
+    display:none;
+    background:var(--danger-dim);
+    border:1px solid rgba(255,92,92,0.4);
+    border-radius:var(--radius-md);
+    padding:14px 18px;
+    font-family:var(--font-mono);
+    font-size:13px;
+    color:#ffb2b2;
+  }
+  .error-banner.show{ display:block; }
+
+  .footer-note{
+    text-align:center;
+    font-family:var(--font-mono);
+    font-size:10.5px;
+    color:var(--text-faint);
+    letter-spacing:0.04em;
+  }
+
+  a{ color:var(--accent-cyan); }
+
+  @media (prefers-reduced-motion: reduce){
+    .scan-sweep, .dot.live, .countdown-number.pop, .play-again-btn{ animation:none !important; transition:none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+
+  <!-- ============================= MASTHEAD ============================= -->
+  <header class="masthead">
+    <div>
+      <div class="eyebrow">Gesture-Controlled Arena</div>
+      <h1>Vision <span>RPS</span></h1>
+    </div>
+    <div class="system-status">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">Initializing…</span>
+    </div>
+  </header>
+
+  <!-- ============================= ERROR BANNER ============================= -->
+  <div class="error-banner" id="errorBanner"></div>
+
+  <!-- ============================= SCOREBOARD ============================= -->
+  <section class="scoreboard">
+    <div class="side player">
+      <div class="label">Player</div>
+      <div class="hearts" id="playerHearts">❤️❤️❤️</div>
+    </div>
+    <div class="vs-mark">VS</div>
+    <div class="side bot">
+      <div class="label">Bot</div>
+      <div class="hearts" id="botHearts">❤️❤️❤️</div>
+    </div>
+  </section>
+
+  <!-- ============================= MAIN CONSOLE ============================= -->
+  <section class="console">
+
+    <!-- Webcam viewfinder -->
+    <div class="viewfinder" id="viewfinder">
+      <div class="viewfinder-placeholder" id="viewfinderPlaceholder">
+        Requesting camera access…
+      </div>
+      <!-- video/canvas injected here by tmImage webcam -->
+      <div class="viewfinder-overlay">
+        <div class="bracket tl" id="bracketTL"></div>
+        <div class="bracket tr" id="bracketTR"></div>
+        <div class="bracket bl" id="bracketBL"></div>
+        <div class="bracket br" id="bracketBR"></div>
+        <div class="scan-sweep" id="scanSweep"></div>
+      </div>
+      <div class="stage-overlay" id="stageOverlay">
+        <div class="countdown-number" id="countdownNumber">3</div>
+      </div>
+    </div>
+
+    <!-- Readout panel -->
+    <div class="readout">
+
+      <div class="panel-block">
+        <div class="title">Detected Gesture</div>
+        <div class="gesture-readout">
+          <div class="gesture-name idle" id="gestureName">No hand detected</div>
+          <div class="confidence-value" id="confidenceValue">0%</div>
+        </div>
+        <div class="confidence-bar-track"><div class="confidence-bar-fill" id="confidenceBarFill"></div></div>
+        <div class="threshold-note">Lock-in requires ≥ 90% confidence</div>
+      </div>
+
+      <div class="panel-block">
+        <div class="title">Round Status</div>
+        <div class="round-state" id="roundState">Waiting for model to load…</div>
+      </div>
+
+      <div class="panel-block" id="resultPanel" style="display:none;">
+        <div class="title">Last Round</div>
+        <div class="result-block">
+          <div class="result-side">
+            <div class="who">Player</div>
+            <div class="result-emoji" id="playerResultEmoji">✊</div>
+          </div>
+          <div class="result-vs">VS</div>
+          <div class="result-side">
+            <div class="who">Bot</div>
+            <div class="result-emoji" id="botResultEmoji">✊</div>
+          </div>
+        </div>
+        <div class="result-verdict" id="resultVerdict"></div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============================= GAME OVER PANEL ============================= -->
+  <section class="game-over-panel" id="gameOverPanel">
+    <div class="headline" id="gameOverHeadline">Game Over</div>
+    <div class="subline" id="gameOverSubline">The bot wins this time.</div>
+    <button class="play-again-btn" id="playAgainBtn">Play Again</button>
+  </section>
+
+  <div class="footer-note">Model served from Teachable Machine · Inference runs locally in your browser</div>
+
+</div>
+
+<script>
+/* =====================================================================
+   VISION RPS — GAME LOGIC
+   Structure:
+     1. Constants & DOM references
+     2. Model + webcam initialization
+     3. Continuous classification loop
+     4. Round state machine (waiting -> locked -> countdown -> reveal)
+     5. Game rules (winner determination, life management)
+     6. Game over / play again
+   ===================================================================== */
+
+// ---------------------------------------------------------------------
+// 1. CONSTANTS & DOM REFERENCES
+// ---------------------------------------------------------------------
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/Pn08Jw_H8/";
+const MODEL_JSON_URL = MODEL_URL + "model.json";
+const MODEL_METADATA_URL = MODEL_URL + "metadata.json";
+
+const CONFIDENCE_THRESHOLD = 0.90;   // minimum confidence to accept a gesture
+const COUNTDOWN_TOTAL_MS = 3000;     // countdown must last EXACTLY 3 seconds
+const STARTING_LIVES = 3;
+
+const MOVES = ["rock", "paper", "scissors"];
+const MOVE_EMOJI = { rock: "✊", paper: "✋", scissors: "✌️" };
+
+// Round state machine values
+const STATE = {
+  LOADING: "loading",
+  WAITING: "waiting",       // waiting for a confident gesture from the webcam
+  LOCKED: "locked",         // gesture locked in, countdown about to start / running
+  COUNTDOWN: "countdown",
+  REVEAL: "reveal",
+  GAME_OVER: "game_over",
+};
+
+let currentState = STATE.LOADING;
+
+// DOM references
+const statusDot = document.getElementById("statusDot");
+const statusText = document.getElementById("statusText");
+const errorBanner = document.getElementById("errorBanner");
+
+const viewfinder = document.getElementById("viewfinder");
+const viewfinderPlaceholder = document.getElementById("viewfinderPlaceholder");
+const bracketTL = document.getElementById("bracketTL");
+const bracketTR = document.getElementById("bracketTR");
+const bracketBL = document.getElementById("bracketBL");
+const bracketBR = document.getElementById("bracketBR");
+const scanSweep = document.getElementById("scanSweep");
+const stageOverlay = document.getElementById("stageOverlay");
+const countdownNumber = document.getElementById("countdownNumber");
+
+const gestureName = document.getElementById("gestureName");
+const confidenceValue = document.getElementById("confidenceValue");
+const confidenceBarFill = document.getElementById("confidenceBarFill");
+const roundState = document.getElementById("roundState");
+
+const resultPanel = document.getElementById("resultPanel");
+const playerResultEmoji = document.getElementById("playerResultEmoji");
+const botResultEmoji = document.getElementById("botResultEmoji");
+const resultVerdict = document.getElementById("resultVerdict");
+
+const playerHeartsEl = document.getElementById("playerHearts");
+const botHeartsEl = document.getElementById("botHearts");
+
+const gameOverPanel = document.getElementById("gameOverPanel");
+const gameOverHeadline = document.getElementById("gameOverHeadline");
+const gameOverSubline = document.getElementById("gameOverSubline");
+const playAgainBtn = document.getElementById("playAgainBtn");
+
+// Mutable game state
+let model = null;
+let webcam = null;
+let predictionLoopHandle = null;   // requestAnimationFrame handle, used to stop the loop cleanly
+let predictionLoopActive = false;  // guards against duplicate loops running simultaneously
+
+let playerLives = STARTING_LIVES;
+let botLives = STARTING_LIVES;
+
+let lockedPlayerMove = null;       // the gesture locked in for the current round
+let countdownTimeouts = [];        // track timeouts so they can be cleared on reset
+
+// Guards against "chaining" rounds: after a round resolves, the player must drop their
+// hand (confidence falls below the threshold) before a new gesture can be locked in.
+// Without this, a hand held in the same pose after a round ends would instantly
+// re-trigger the next round, silently costing multiple lives in a row.
+let requireHandReset = false;
+
+// ---------------------------------------------------------------------
+// Helper: set the small status indicator in the header
+// ---------------------------------------------------------------------
+function setStatus(text, mode) {
+  statusText.textContent = text;
+  statusDot.classList.remove("live", "error");
+  if (mode === "live") statusDot.classList.add("live");
+  if (mode === "error") statusDot.classList.add("error");
+}
+
+function showError(message) {
+  errorBanner.textContent = message;
+  errorBanner.classList.add("show");
+  setStatus("Error", "error");
+}
+
+// ---------------------------------------------------------------------
+// 2. MODEL + WEBCAM INITIALIZATION
+// ---------------------------------------------------------------------
+async function initGame() {
+  setStatus("Loading model…", null);
+  roundState.textContent = "Loading Teachable Machine model…";
+
+  // --- Load the Teachable Machine model. Handle failures gracefully. ---
+  try {
+    if (typeof tmImage === "undefined") {
+      throw new Error("Teachable Machine library failed to load from the CDN.");
+    }
+    model = await tmImage.load(MODEL_JSON_URL, MODEL_METADATA_URL);
+  } catch (err) {
+    console.error("Model load error:", err);
+    showError(
+      "Could not load the gesture-recognition model. Check your internet connection and refresh the page. (" +
+      (err && err.message ? err.message : "unknown error") + ")"
+    );
+    roundState.textContent = "Model failed to load.";
+    viewfinderPlaceholder.textContent = "Model unavailable.";
+    return;
+  }
+
+  // --- Request webcam access. Handle permission denial gracefully. ---
+  setStatus("Requesting camera…", null);
+  viewfinderPlaceholder.textContent = "Requesting camera access…";
+  try {
+    const flip = true; // mirror the raw feed fed to the model to match the CSS mirror
+    webcam = new tmImage.Webcam(400, 300, flip);
+    await webcam.setup(); // triggers the browser's permission prompt
+    await webcam.play();
+  } catch (err) {
+    console.error("Webcam error:", err);
+    showError(
+      "Camera access was denied or is unavailable. Please allow camera permissions in your browser " +
+      "settings and refresh the page to play."
+    );
+    roundState.textContent = "Camera unavailable — gameplay disabled.";
+    viewfinderPlaceholder.textContent = "Camera access denied.";
+    return;
+  }
+
+  // Inject the live webcam canvas into the viewfinder, above the placeholder.
+  viewfinderPlaceholder.remove();
+  viewfinder.insertBefore(webcam.canvas, viewfinder.firstChild);
+
+  setStatus("Live — scanning", "live");
+  enterWaitingState();
+  startPredictionLoop();
+}
+
+// ---------------------------------------------------------------------
+// 3. CONTINUOUS CLASSIFICATION LOOP
+// ---------------------------------------------------------------------
+function startPredictionLoop() {
+  // Guard: never allow two loops to run at once.
+  if (predictionLoopActive) return;
+  predictionLoopActive = true;
+
+  async function loop() {
+    if (!predictionLoopActive) return; // loop has been stopped (e.g. game over)
+
+    webcam.update(); // pulls the latest webcam frame into tmImage's internal canvas
+
+    // Only run/act on classification while we are actively waiting for a gesture.
+    // During LOCKED / COUNTDOWN / REVEAL the model keeps warm but predictions are ignored,
+    // which satisfies "disable further gesture detection for that round".
+    if (model && currentState === STATE.WAITING) {
+      try {
+        const predictions = await model.predict(webcam.canvas);
+        handlePrediction(predictions);
+      } catch (err) {
+        console.error("Prediction error:", err);
+      }
+    }
+
+    predictionLoopHandle = requestAnimationFrame(loop);
+  }
+
+  predictionLoopHandle = requestAnimationFrame(loop);
+}
+
+function stopPredictionLoop() {
+  predictionLoopActive = false;
+  if (predictionLoopHandle !== null) {
+    cancelAnimationFrame(predictionLoopHandle);
+    predictionLoopHandle = null;
+  }
+}
+
+// Takes the raw prediction array from the model and updates the UI / triggers a lock-in.
+function handlePrediction(predictions) {
+  // Find the highest-confidence prediction.
+  let best = predictions[0];
+  for (let i = 1; i < predictions.length; i++) {
+    if (predictions[i].probability > best.probability) best = predictions[i];
+  }
+
+  const confidencePct = best.probability * 100;
+  const normalizedLabel = normalizeMoveLabel(best.className);
+
+  // Update the live readout regardless of whether it clears the threshold.
+  if (normalizedLabel) {
+    gestureName.textContent = capitalize(normalizedLabel);
+    gestureName.classList.remove("idle");
+  } else {
+    gestureName.textContent = best.className;
+    gestureName.classList.remove("idle");
+  }
+  confidenceValue.textContent = confidencePct.toFixed(0) + "%";
+  confidenceBarFill.style.width = Math.min(100, confidencePct) + "%";
+
+  if (currentState !== STATE.WAITING) return;
+
+  // If we're waiting for the player to reset their hand after the previous round,
+  // don't accept a new lock until their confidence drops back below the threshold
+  // (i.e. they've actually lowered/changed their hand). This is what prevents a
+  // single held gesture from chaining into several rounds and costing several lives.
+  if (requireHandReset) {
+    if (!normalizedLabel || best.probability < CONFIDENCE_THRESHOLD) {
+      requireHandReset = false;
+      roundState.innerHTML = "Show <b>Rock</b>, <b>Paper</b>, or <b>Scissors</b> to the camera.";
+    } else {
+      roundState.innerHTML = "Lower your hand, then show your next move.";
+    }
+    return;
+  }
+
+  // Only accept predictions at/above the confidence threshold, and only one of our three moves.
+  if (normalizedLabel && best.probability >= CONFIDENCE_THRESHOLD) {
+    lockGesture(normalizedLabel);
+  }
+}
+
+// Maps a model class name (e.g. "Rock", "rock ", "ROCK") to our internal move id.
+function normalizeMoveLabel(className) {
+  const cleaned = String(className).trim().toLowerCase();
+  if (cleaned.includes("rock")) return "rock";
+  if (cleaned.includes("paper")) return "paper";
+  if (cleaned.includes("scissor")) return "scissors";
+  return null;
+}
+
+function capitalize(word) {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+// ---------------------------------------------------------------------
+// 4. ROUND STATE MACHINE
+// ---------------------------------------------------------------------
+function enterWaitingState(afterRound) {
+  currentState = STATE.WAITING;
+  lockedPlayerMove = null;
+
+  // After a round finishes, require the player to lower/change their hand before the
+  // next round can lock in — stops one held gesture from chaining into extra rounds.
+  requireHandReset = !!afterRound;
+
+  setBracketLocked(false);
+  scanSweep.classList.remove("hidden");
+  stageOverlay.classList.remove("show");
+  resultPanel.style.display = "none";
+
+  gestureName.textContent = "No hand detected";
+  gestureName.classList.add("idle");
+  confidenceValue.textContent = "0%";
+  confidenceBarFill.style.width = "0%";
+
+  roundState.innerHTML = requireHandReset
+    ? "Lower your hand, then show your next move."
+    : "Show <b>Rock</b>, <b>Paper</b>, or <b>Scissors</b> to the camera.";
+}
+
+function setBracketLocked(isLocked) {
+  [bracketTL, bracketTR, bracketBL, bracketBR].forEach((b) => {
+    b.classList.toggle("locked", isLocked);
+  });
+}
+
+// Called the instant a gesture clears the confidence threshold.
+function lockGesture(move) {
+  // Prevent multiple rounds from starting simultaneously: only lock from WAITING.
+  if (currentState !== STATE.WAITING) return;
+
+  currentState = STATE.LOCKED;
+  lockedPlayerMove = move;
+
+  setBracketLocked(true);
+  scanSweep.classList.add("hidden");
+
+  roundState.innerHTML =
+    "Gesture locked: <b>" + capitalize(move) + "</b>. Starting countdown…";
+
+  startCountdown();
+}
+
+// Countdown MUST last exactly 3 seconds: 3 -> 2 -> 1 -> GO, each stage 1 second apart,
+// with GO firing at the 3-second mark (t=0s, 1s, 2s, 3s).
+function startCountdown() {
+  currentState = STATE.COUNTDOWN;
+  clearCountdownTimeouts();
+
+  const stages = ["3", "2", "1", "GO!"];
+  const stageDelaysMs = [0, 1000, 2000, 3000];
+
+  stageOverlay.classList.add("show");
+
+  stages.forEach((label, index) => {
+    const timeoutId = setTimeout(() => {
+      renderCountdownStage(label);
+      // The bot must not choose until the countdown reaches GO — resolve exactly here.
+      if (label === "GO!") {
+        resolveRound();
+      }
+    }, stageDelaysMs[index]);
+    countdownTimeouts.push(timeoutId);
+  });
+}
+
+function renderCountdownStage(label) {
+  countdownNumber.textContent = label;
+  countdownNumber.classList.toggle("go", label === "GO!");
+  // restart the pop animation
+  countdownNumber.classList.remove("pop");
+  // force reflow so the animation can be re-triggered on repeated identical labels
+  void countdownNumber.offsetWidth;
+  countdownNumber.classList.add("pop");
+}
+
+function clearCountdownTimeouts() {
+  countdownTimeouts.forEach((id) => clearTimeout(id));
+  countdownTimeouts = [];
+}
+
+// ---------------------------------------------------------------------
+// 5. GAME RULES — winner determination + life management
+// ---------------------------------------------------------------------
+function resolveRound() {
+  currentState = STATE.REVEAL;
+
+  // Bot chooses exactly once per round, only now (after GO), using Math.random().
+  const botMove = MOVES[Math.floor(Math.random() * MOVES.length)];
+  const playerMove = lockedPlayerMove;
+
+  const outcome = determineWinner(playerMove, botMove); // "player" | "bot" | "tie"
+
+  // Exactly one life is removed from the loser; lives never go negative.
+  if (outcome === "player") {
+    botLives = Math.max(0, botLives - 1);
+  } else if (outcome === "bot") {
+    playerLives = Math.max(0, playerLives - 1);
+  }
+
+  renderHearts();
+  renderResult(playerMove, botMove, outcome);
+
+  // Briefly hold the reveal, then either continue or end the game.
+  const holdId = setTimeout(() => {
+    stageOverlay.classList.remove("show");
+    if (playerLives === 0 || botLives === 0) {
+      endGame();
+    } else {
+      enterWaitingState(true); // require a hand reset before the next round can lock in
+    }
+  }, 1600);
+  countdownTimeouts.push(holdId);
+}
+
+function determineWinner(playerMove, botMove) {
+  if (playerMove === botMove) return "tie";
+
+  const playerBeatsBot =
+    (playerMove === "rock" && botMove === "scissors") ||
+    (playerMove === "scissors" && botMove === "paper") ||
+    (playerMove === "paper" && botMove === "rock");
+
+  return playerBeatsBot ? "player" : "bot";
+}
+
+function renderHearts() {
+  playerHeartsEl.innerHTML = renderHeartString(playerLives);
+  botHeartsEl.innerHTML = renderHeartString(botLives);
+}
+
+function renderHeartString(lives) {
+  let html = "";
+  for (let i = 0; i < STARTING_LIVES; i++) {
+    html += i < lives ? "❤️" : '<span class="dead">❤️</span>';
+  }
+  return html;
+}
+
+function renderResult(playerMove, botMove, outcome) {
+  resultPanel.style.display = "block";
+  playerResultEmoji.textContent = MOVE_EMOJI[playerMove];
+  botResultEmoji.textContent = MOVE_EMOJI[botMove];
+
+  if (outcome === "tie") {
+    resultVerdict.textContent = "Tie — no lives lost";
+    resultVerdict.className = "result-verdict tie";
+    roundState.innerHTML = "Both chose <b>" + capitalize(playerMove) + "</b>. It's a tie.";
+  } else if (outcome === "player") {
+    resultVerdict.textContent = "You win the round!";
+    resultVerdict.className = "result-verdict win";
+    roundState.innerHTML =
+      "<b>" + capitalize(playerMove) + "</b> beats <b>" + capitalize(botMove) + "</b>. Bot loses a life.";
+  } else {
+    resultVerdict.textContent = "Bot wins the round!";
+    resultVerdict.className = "result-verdict lose";
+    roundState.innerHTML =
+      "<b>" + capitalize(botMove) + "</b> beats <b>" + capitalize(playerMove) + "</b>. You lose a life.";
+  }
+}
+
+// ---------------------------------------------------------------------
+// 6. GAME OVER / PLAY AGAIN
+// ---------------------------------------------------------------------
+function endGame() {
+  currentState = STATE.GAME_OVER;
+  stopPredictionLoop(); // stop the webcam prediction loop for gameplay
+  setStatus("Round complete", null);
+  setBracketLocked(false);
+  scanSweep.classList.add("hidden");
+
+  if (playerLives === 0) {
+    gameOverHeadline.textContent = "Game Over";
+    gameOverHeadline.className = "headline lose";
+    gameOverSubline.textContent = "The Bot Wins!";
+  } else {
+    gameOverHeadline.textContent = "You Win!";
+    gameOverHeadline.className = "headline win";
+    gameOverSubline.textContent = "The bot has been defeated.";
+  }
+
+  gameOverPanel.classList.add("show");
+}
+
+function resetGame() {
+  clearCountdownTimeouts();
+
+  playerLives = STARTING_LIVES;
+  botLives = STARTING_LIVES;
+  renderHearts();
+
+  gameOverPanel.classList.remove("show");
+  resultPanel.style.display = "none";
+
+  setStatus("Live — scanning", "live");
+  enterWaitingState();
+  startPredictionLoop(); // resume webcam detection
+}
+
+// Attach the Play Again listener exactly once (function reference declared at module scope,
+// this initGame/DOM setup only runs a single time so no duplicate listeners are possible).
+playAgainBtn.addEventListener("click", resetGame);
+
+// ---------------------------------------------------------------------
+// BOOT
+// ---------------------------------------------------------------------
+renderHearts();
+initGame();
+</script>
+</body>
+</html>
